@@ -8,12 +8,13 @@ import csv
 import json
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import zipfile
 from itertools import product
 from pathlib import Path
-from typing import List, Sequence, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import gradio as gr
 import torch
@@ -31,6 +32,87 @@ _pipe_lock = threading.Lock()
 _gen_lock = threading.Lock()
 
 ARGS: argparse.Namespace
+
+
+def _bar(pct: float, width: int = 20) -> str:
+    pct = max(0.0, min(100.0, pct))
+    filled = int(round(width * pct / 100.0))
+    return "█" * filled + "░" * (width - filled)
+
+
+def _nvidia_smi_rows() -> Dict[int, Dict[str, str]]:
+    """Best-effort util/temp/mem from nvidia-smi, keyed by GPU index."""
+    try:
+        out = subprocess.check_output(
+            [
+                "nvidia-smi",
+                "--query-gpu=index,utilization.gpu,utilization.memory,temperature.gpu,memory.used,memory.total,name",
+                "--format=csv,noheader,nounits",
+            ],
+            text=True,
+            timeout=2,
+        )
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return {}
+    rows: Dict[int, Dict[str, str]] = {}
+    for line in out.strip().splitlines():
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 7:
+            continue
+        try:
+            idx = int(parts[0])
+        except ValueError:
+            continue
+        rows[idx] = {
+            "util": parts[1],
+            "mem_util": parts[2],
+            "temp": parts[3],
+            "mem_used_mib": parts[4],
+            "mem_total_mib": parts[5],
+            "name": parts[6],
+        }
+    return rows
+
+
+def gpu_status() -> str:
+    """Markdown snapshot of GPU VRAM / util for the web UI."""
+    busy = _gen_lock.locked()
+    job = "🟢 generating" if busy else "idle"
+
+    if not torch.cuda.is_available():
+        return f"**GPU:** CUDA not available · job: {job}"
+
+    smi = _nvidia_smi_rows()
+    blocks: List[str] = [f"**Job:** {job}"]
+
+    for i in range(torch.cuda.device_count()):
+        props = torch.cuda.get_device_properties(i)
+        name = props.name
+        free_b, total_b = torch.cuda.mem_get_info(i)
+        used_b = total_b - free_b
+        used_gb = used_b / (1024**3)
+        total_gb = total_b / (1024**3)
+        pct = (used_b / total_b * 100.0) if total_b else 0.0
+        alloc_gb = torch.cuda.memory_allocated(i) / (1024**3)
+        reserved_gb = torch.cuda.memory_reserved(i) / (1024**3)
+
+        extra = ""
+        row = smi.get(i)
+        if row:
+            name = row.get("name") or name
+            extra = (
+                f" · util **{row['util']}%** · mem util {row['mem_util']}% · "
+                f"**{row['temp']}°C**"
+            )
+
+        blocks.append(
+            f"**GPU {i} · {name}**  \n"
+            f"`{_bar(pct)}` **{used_gb:.1f} / {total_gb:.1f} GB** ({pct:.0f}% VRAM)"
+            f"{extra}  \n"
+            f"PyTorch allocated `{alloc_gb:.1f} GB` · reserved `{reserved_gb:.1f} GB`"
+        )
+
+    return "\n\n".join(blocks)
 
 
 def str2dtype(value: str) -> torch.dtype:
@@ -389,6 +471,14 @@ def _settings_accordion():
 def build_ui() -> gr.Blocks:
     css = """
     .gradio-container { max-width: 1040px !important; }
+    #gpu-status {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92rem;
+      padding: 10px 14px;
+      border: 1px solid rgba(127,127,127,.35);
+      border-radius: 10px;
+      background: rgba(127,127,127,.08);
+    }
     """
     with gr.Blocks(title="HeartMuLa Web UI") as demo:
         gr.Markdown(
@@ -396,6 +486,17 @@ def build_ui() -> gr.Blocks:
             "Local open-weight music generation. Single song or **batch** (many styles × lyrics). "
             "RTX 3090 default: `lazy_load` on, MuLa `bf16`, Codec `fp32`."
         )
+        with gr.Row():
+            gpu_md = gr.Markdown(gpu_status(), elem_id="gpu-status")
+            refresh_gpu = gr.Button("Refresh GPU", scale=0, min_width=120)
+        refresh_gpu.click(gpu_status, outputs=gpu_md)
+        demo.load(gpu_status, outputs=gpu_md)
+        # Auto-refresh every 2s when Gradio Timer is available
+        try:
+            timer = gr.Timer(value=2, active=True)
+            timer.tick(gpu_status, outputs=gpu_md)
+        except Exception:
+            pass
 
         with gr.Tab("Single"):
             with gr.Row():
