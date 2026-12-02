@@ -167,14 +167,15 @@ See the [music reconstruction example](./examples/README.md#music-reconstruction
 
 ### 🖥️ Web UI (vast.ai / RTX 3090)
 
-Gradio UI binds `0.0.0.0:7860` (override with `PORT`). Defaults to `lazy_load` for a single 24GB GPU (RTX 3090). Includes a **Batch** tab: many styles + many lyrics (`---` separators), Pair or Cross combine, ZIP download.
+Gradio UI binds `0.0.0.0:7860` (override with `PORT`). Models stay loaded in VRAM between songs (`--no-lazy_load`). Includes a **Batch** tab: many styles + many lyrics (`---` separators), Pair or Cross combine, ZIP download.
 
 ```bash
 pip install -e ".[webui]"
 # checkpoints already in ./ckpt (same as Local Deployment above)
 bash webui/launch.sh
 # or:
-python webui/app.py --model_path=./ckpt --listen 0.0.0.0 --port 7860 --lazy_load
+python webui/app.py --model_path=./ckpt --listen 0.0.0.0 --port 7860 --no-lazy_load
+# OOM? use --lazy_load (slower; reloads each song)
 ```
 
 On vast.ai: open TCP **7860**, then open `http://$PUBLIC_IPADDR:$VAST_TCP_PORT_7860` (printed at startup). Optional: `--share` for a Gradio tunnel.

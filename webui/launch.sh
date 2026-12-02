@@ -35,10 +35,11 @@ if [[ -n "$PUBLIC_IP" && -n "$PUBLIC_PORT" ]]; then
 fi
 echo "Listening on ${LISTEN}:${PORT}"
 
+# --no-lazy_load: keep HeartMuLa + HeartCodec resident in VRAM between songs
 exec "$PYTHON_BIN" webui/app.py \
   --model_path "$MODEL_PATH" \
   --version "$VERSION" \
   --listen "$LISTEN" \
   --port "$PORT" \
-  --lazy_load \
+  --no-lazy_load \
   "$@"

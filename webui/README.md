@@ -47,14 +47,16 @@ Outputs a ZIP (`mp3` + `manifest.csv` / `manifest.json`) plus individual files. 
 
 | Setting | Default | Why |
 | --- | --- | --- |
-| `--lazy_load` | on | Fit MuLa + Codec on 24GB |
+| `--no-lazy_load` | on | Keep checkpoints in VRAM; no reload between songs |
 | MuLa dtype | `bf16` | Memory / speed |
 | Codec dtype | `fp32` | Audio quality |
 | Concurrency | 1 | One job per GPU |
 
-Disable lazy load only if you have spare VRAM (or split devices):
+If you OOM, unload after each song (slower):
 
 ```bash
+python webui/app.py --model_path ./ckpt --lazy_load
+# or split across two GPUs:
 python webui/app.py --model_path ./ckpt --no-lazy_load --mula_device cuda:0 --codec_device cuda:1
 ```
 

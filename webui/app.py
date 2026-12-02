@@ -155,8 +155,9 @@ def parse_args():
     parser.add_argument(
         "--lazy_load",
         action=argparse.BooleanOptionalAction,
-        default=os.getenv("LAZY_LOAD", "1") not in ("0", "false", "False"),
-        help="Load modules on demand (recommended on single 24GB GPU like RTX 3090)",
+        # Keep weights resident by default so consecutive songs skip reload.
+        default=os.getenv("LAZY_LOAD", "0") in ("1", "true", "True"),
+        help="Unload after each song to save VRAM (slower). Default: keep models in GPU memory.",
     )
     return parser.parse_args()
 
@@ -501,7 +502,7 @@ def build_ui() -> gr.Blocks:
         gr.Markdown(
             "# HeartMuLa\n"
             "Local open-weight music generation. Single song or **batch** (many styles × lyrics). "
-            "RTX 3090 default: `lazy_load` on, MuLa `bf16`, Codec `fp32`."
+            "Checkpoints stay in GPU memory between songs. MuLa `bf16`, Codec `fp32`."
         )
         with gr.Row():
             gpu_md = gr.Markdown(gpu_status(), elem_id="gpu-status")
