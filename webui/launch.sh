@@ -43,6 +43,32 @@ elif [[ -n "$PUBLIC_IP" ]]; then
 else
   echo "No PUBLIC_IPADDR. Use --share for a public Gradio link."
 fi
+
+# Kill stale webui / Gradio so a previous run does not hold 24GB VRAM.
+if [[ "${HEARTMULA_KILL_STALE:-1}" != "0" ]]; then
+  echo "Freeing stale HeartMuLa / Gradio processes (set HEARTMULA_KILL_STALE=0 to skip)…"
+  pkill -f '[w]ebui/app.py' 2>/dev/null || true
+  # Anything still holding CUDA from a prior python launch of this app
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    mapfile -t GPU_PIDS < <(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | tr -d ' ' | grep -E '^[0-9]+$' || true)
+    for pid in "${GPU_PIDS[@]:-}"; do
+      [[ -z "$pid" || "$pid" == "$$" ]] && continue
+      cmd="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+      if echo "$cmd" | grep -Eqi 'webui/app\.py|gradio|heartlib|HeartMuLa'; then
+        echo "  kill PID $pid · $cmd"
+        kill -9 "$pid" 2>/dev/null || true
+      fi
+    done
+  fi
+  # Free listen port if still held
+  if command -v fuser >/dev/null 2>&1; then
+    fuser -k "${PORT}/tcp" 2>/dev/null || true
+  fi
+  sleep 1
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader || true
+  fi
+fi
 echo "============================================================"
 
 # --no-lazy_load: keep HeartMuLa + HeartCodec resident in VRAM between songs
