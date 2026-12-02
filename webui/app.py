@@ -35,19 +35,19 @@ _gen_lock = threading.Lock()
 ARGS: argparse.Namespace
 
 
-def _bar(pct: float, width: int = 20) -> str:
-    pct = max(0.0, min(100.0, pct))
+def _bar(pct: float, width: int = 16) -> str:
+    pct = max(0.0, min(100.0, float(pct)))
     filled = int(round(width * pct / 100.0))
-    return "█" * filled + "░" * (width - filled)
+    return "#" * filled + "-" * (width - filled)
 
 
 def _nvidia_smi_rows() -> Dict[int, Dict[str, str]]:
-    """Best-effort util/temp/mem from nvidia-smi, keyed by GPU index."""
+    """Best-effort util/temp from nvidia-smi (name last; may contain commas)."""
     try:
         out = subprocess.check_output(
             [
                 "nvidia-smi",
-                "--query-gpu=index,utilization.gpu,utilization.memory,temperature.gpu,memory.used,memory.total,name",
+                "--query-gpu=index,utilization.gpu,temperature.gpu,name",
                 "--format=csv,noheader,nounits",
             ],
             text=True,
@@ -57,63 +57,46 @@ def _nvidia_smi_rows() -> Dict[int, Dict[str, str]]:
         return {}
     rows: Dict[int, Dict[str, str]] = {}
     for line in out.strip().splitlines():
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) < 7:
+        parts = [p.strip() for p in line.split(",", 3)]
+        if len(parts) < 4:
             continue
         try:
             idx = int(parts[0])
+            util = float(parts[1])
+            temp = float(parts[2])
         except ValueError:
             continue
-        rows[idx] = {
-            "util": parts[1],
-            "mem_util": parts[2],
-            "temp": parts[3],
-            "mem_used_mib": parts[4],
-            "mem_total_mib": parts[5],
-            "name": parts[6],
-        }
+        rows[idx] = {"util": f"{util:.0f}", "temp": f"{temp:.0f}", "name": parts[3]}
     return rows
 
 
 def gpu_status() -> str:
-    """Markdown snapshot of GPU VRAM / util for the web UI."""
+    """Compact GPU VRAM / util line for the web UI (no tqdm / progress noise)."""
     busy = _gen_lock.locked()
-    job = "🟢 generating" if busy else "idle"
+    job = "generating" if busy else "idle"
 
     if not torch.cuda.is_available():
-        return f"**GPU:** CUDA not available · job: {job}"
+        return f"GPU: CUDA not available | job: {job}"
 
     smi = _nvidia_smi_rows()
-    blocks: List[str] = [f"**Job:** {job}"]
-
+    lines: List[str] = []
     for i in range(torch.cuda.device_count()):
         props = torch.cuda.get_device_properties(i)
-        name = props.name
         free_b, total_b = torch.cuda.mem_get_info(i)
-        used_b = total_b - free_b
-        used_gb = used_b / (1024**3)
+        used_gb = (total_b - free_b) / (1024**3)
         total_gb = total_b / (1024**3)
-        pct = (used_b / total_b * 100.0) if total_b else 0.0
+        pct = ((total_b - free_b) / total_b * 100.0) if total_b else 0.0
         alloc_gb = torch.cuda.memory_allocated(i) / (1024**3)
-        reserved_gb = torch.cuda.memory_reserved(i) / (1024**3)
-
-        extra = ""
-        row = smi.get(i)
-        if row:
-            name = row.get("name") or name
-            extra = (
-                f" · util **{row['util']}%** · mem util {row['mem_util']}% · "
-                f"**{row['temp']}°C**"
-            )
-
-        blocks.append(
-            f"**GPU {i} · {name}**  \n"
-            f"`{_bar(pct)}` **{used_gb:.1f} / {total_gb:.1f} GB** ({pct:.0f}% VRAM)"
-            f"{extra}  \n"
-            f"PyTorch allocated `{alloc_gb:.1f} GB` · reserved `{reserved_gb:.1f} GB`"
+        row = smi.get(i, {})
+        name = row.get("name") or props.name
+        util = row.get("util", "?")
+        temp = row.get("temp", "?")
+        lines.append(
+            f"**GPU{i}** {name} | job: **{job}** | "
+            f"VRAM `{_bar(pct)}` {used_gb:.1f}/{total_gb:.1f}GB ({pct:.0f}%) | "
+            f"util {util}% | {temp}C | torch {alloc_gb:.1f}GB"
         )
-
-    return "\n\n".join(blocks)
+    return "  \n".join(lines)
 
 
 def str2dtype(value: str) -> torch.dtype:
@@ -280,7 +263,7 @@ def generate(
     topk: int,
     temperature: float,
     cfg_scale: float,
-    progress=gr.Progress(track_tqdm=True),
+    progress=gr.Progress(),
 ):
     lyrics = (lyrics or "").strip()
     tags = (tags or "").strip()
@@ -297,7 +280,7 @@ def generate(
         pipe = get_pipe(ARGS)
         out = tempfile.NamedTemporaryFile(prefix="heartmula-", suffix=".mp3", delete=False)
         out.close()
-        progress(0.05, desc="Generating music (RTF ≈ 1.0)…")
+        progress(0.1, desc="Generating music (RTF ≈ 1.0)…")
         _run_one(
             pipe,
             lyrics=lyrics,
@@ -347,7 +330,7 @@ def generate_batch(
     topk: int,
     temperature: float,
     cfg_scale: float,
-    progress=gr.Progress(track_tqdm=True),
+    progress=gr.Progress(),
 ):
     styles = split_batch_blocks(styles_text)
     lyrics_list = split_batch_blocks(lyrics_text)
@@ -514,10 +497,10 @@ def build_ui() -> gr.Blocks:
             refresh_gpu = gr.Button("Refresh GPU", scale=0, min_width=120)
         refresh_gpu.click(gpu_status, outputs=gpu_md)
         demo.load(gpu_status, outputs=gpu_md)
-        # Auto-refresh every 2s when Gradio Timer is available
+        # Slow refresh — avoid fighting Gradio progress UI
         try:
-            timer = gr.Timer(value=2, active=True)
-            timer.tick(gpu_status, outputs=gpu_md)
+            timer = gr.Timer(value=3, active=True)
+            timer.tick(fn=gpu_status, outputs=gpu_md)
         except Exception:
             pass
 
