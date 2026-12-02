@@ -4,12 +4,15 @@ from ..heartcodec.modeling_heartcodec import HeartCodec
 import torch
 from typing import Dict, Any, Optional, Union
 import os
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from tqdm import tqdm
-import torchaudio
 import json
 from contextlib import contextmanager
 import gc
+import numpy as np
+import soundfile as sf
 
 
 def _resolve_paths(pretrained_path: str, version: str):
@@ -356,7 +359,64 @@ class HeartMuLaGenPipeline:
         frames = model_outputs["frames"].to(self.codec_device)
         wav = self.codec.detokenize(frames)
         self._unload()
-        torchaudio.save(save_path, wav.to(torch.float32).cpu(), 48000)
+        self._save_audio(wav.to(torch.float32).cpu(), save_path, sample_rate=48000)
+
+    @staticmethod
+    def _save_audio(wav: torch.Tensor, save_path: str, sample_rate: int = 48000):
+        """Save audio without torchcodec (new torchaudio requires it for mp3)."""
+        audio = wav.detach().cpu().numpy()
+        if audio.ndim == 2 and audio.shape[0] <= 8:
+            # (channels, samples) → (samples, channels) for soundfile
+            audio = audio.T
+        audio = np.asarray(audio, dtype=np.float32)
+
+        os.makedirs(os.path.dirname(os.path.abspath(save_path)) or ".", exist_ok=True)
+        ext = os.path.splitext(save_path)[1].lower()
+
+        if ext in ("", ".wav", ".flac", ".ogg"):
+            if ext == "":
+                save_path = save_path + ".wav"
+            sf.write(save_path, audio, sample_rate)
+            return
+
+        # mp3 / other: write wav then ffmpeg if available
+        wav_tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        wav_tmp.close()
+        try:
+            sf.write(wav_tmp.name, audio, sample_rate)
+            if ext == ".mp3":
+                try:
+                    subprocess.run(
+                        [
+                            "ffmpeg",
+                            "-y",
+                            "-loglevel",
+                            "error",
+                            "-i",
+                            wav_tmp.name,
+                            "-codec:a",
+                            "libmp3lame",
+                            "-q:a",
+                            "2",
+                            save_path,
+                        ],
+                        check=True,
+                    )
+                    return
+                except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+                    fallback = os.path.splitext(save_path)[0] + ".wav"
+                    os.replace(wav_tmp.name, fallback)
+                    print(
+                        f"ffmpeg/mp3 save failed ({exc}); wrote WAV instead: {fallback}"
+                    )
+                    return
+            # unknown extension: keep wav next to requested path
+            fallback = os.path.splitext(save_path)[0] + ".wav"
+            os.replace(wav_tmp.name, fallback)
+            print(f"Unsupported extension {ext}; wrote WAV: {fallback}")
+        finally:
+            if os.path.exists(wav_tmp.name):
+                os.unlink(wav_tmp.name)
 
     def __call__(self, inputs: Dict[str, Any], **kwargs):
         preprocess_kwargs, forward_kwargs, postprocess_kwargs = (
