@@ -30,10 +30,20 @@ fi
 PUBLIC_IP="${PUBLIC_IPADDR:-${VAST_TCP_ADDRESS:-}}"
 PUBLIC_PORT_VAR="VAST_TCP_PORT_${PORT}"
 PUBLIC_PORT="${!PUBLIC_PORT_VAR:-}"
-if [[ -n "$PUBLIC_IP" && -n "$PUBLIC_PORT" ]]; then
-  echo "vast.ai public URL → http://${PUBLIC_IP}:${PUBLIC_PORT}"
-fi
+echo "============================================================"
 echo "Listening on ${LISTEN}:${PORT}"
+if [[ -n "$PUBLIC_IP" && -n "$PUBLIC_PORT" ]]; then
+  echo "vast.ai URL → http://${PUBLIC_IP}:${PUBLIC_PORT}"
+  echo "  (external ${PUBLIC_PORT} → internal ${PORT})"
+elif [[ -n "$PUBLIC_IP" ]]; then
+  echo "PUBLIC_IPADDR=${PUBLIC_IP}"
+  echo "WARNING: \$${PUBLIC_PORT_VAR} unset → port ${PORT} not opened."
+  echo "  Add to docker options:  -p ${PORT}:${PORT}"
+  echo "  Or run with share:      bash webui/launch.sh --share"
+else
+  echo "No PUBLIC_IPADDR. Use --share for a public Gradio link."
+fi
+echo "============================================================"
 
 # --no-lazy_load: keep HeartMuLa + HeartCodec resident in VRAM between songs
 exec "$PYTHON_BIN" webui/app.py \

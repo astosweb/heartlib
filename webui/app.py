@@ -147,7 +147,12 @@ def parse_args():
         default=int(os.getenv("PORT", "7860")),
         help="Local listen port (vast.ai: open this port; public map is VAST_TCP_PORT_<port>)",
     )
-    parser.add_argument("--share", action="store_true", help="Create a public Gradio share link")
+    parser.add_argument(
+        "--share",
+        action=argparse.BooleanOptionalAction,
+        default=os.getenv("GRADIO_SHARE", os.getenv("SHARE", "0")) in ("1", "true", "True"),
+        help="Gradio public tunnel (works without opening vast.ai ports)",
+    )
     parser.add_argument("--mula_device", type=str, default=os.getenv("MULA_DEVICE", "cuda"))
     parser.add_argument("--codec_device", type=str, default=os.getenv("CODEC_DEVICE", "cuda"))
     parser.add_argument("--mula_dtype", type=str2dtype, default=str2dtype(os.getenv("MULA_DTYPE", "bf16")))
@@ -659,9 +664,25 @@ def main():
     demo = build_ui()
     public_ip = os.getenv("PUBLIC_IPADDR") or os.getenv("VAST_TCP_ADDRESS")
     public_port = os.getenv(f"VAST_TCP_PORT_{ARGS.port}")
+    print("=" * 60)
+    print(f"Listening: http://{ARGS.listen}:{ARGS.port}")
     if public_ip and public_port:
-        print(f"vast.ai public URL → http://{public_ip}:{public_port}")
-    print(f"Launching HeartMuLa UI on http://{ARGS.listen}:{ARGS.port}")
+        print(f"vast.ai URL: http://{public_ip}:{public_port}")
+        print(f"  (external {public_port} → internal {ARGS.port})")
+    elif public_ip:
+        print(f"PUBLIC_IPADDR={public_ip}")
+        print(f"WARNING: VAST_TCP_PORT_{ARGS.port} is unset.")
+        print("  Port is NOT opened on this instance.")
+        print("  Fix: edit template / docker options → add  -p 7860:7860")
+        print("  Then destroy+recreate OR use IP Port Info for the mapped port.")
+        print("  Quick workaround: relaunch with  --share")
+    else:
+        print("No vast.ai PUBLIC_IPADDR seen.")
+        print("  Quick public access: relaunch with  --share")
+    if ARGS.share:
+        print("Gradio --share enabled (public *.gradio.live link will print below)")
+    print("=" * 60)
+
     launch_kwargs = {
         "server_name": ARGS.listen,
         "server_port": ARGS.port,

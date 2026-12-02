@@ -13,18 +13,43 @@ pip install -e ".[webui]"
 ## Run on vast.ai
 
 1. Rent a GPU instance (RTX 3090 / 24GB+).
-2. Open **TCP port 7860** (or another port) in the instance ports UI.
+2. **Open port 7860** in the image/template docker options (required):
+
+```text
+-p 7860:7860 -e OPEN_BUTTON_PORT=7860
+```
+
+Without `-p 7860:7860`, the public IP will not reach the UI.
+
 3. On the instance:
 
 ```bash
 bash webui/launch.sh
-# or with an explicit port:
-PORT=7860 bash webui/launch.sh
 ```
 
-4. Open `http://<public-ip>:<mapped-port>` in your browser.
+4. Open the URL printed at startup:
 
-Listen on local `PORT` (default `7860`). vast.ai maps that to a public port (`$VAST_TCP_PORT_7860`); the script prints the public URL when those env vars exist.
+```bash
+echo "http://$PUBLIC_IPADDR:$VAST_TCP_PORT_7860"
+```
+
+Use the **external** mapped port (`VAST_TCP_PORT_7860`), not `7860`. Check **IP Port Info** on the instance card if unsure.
+
+### Can’t reach public IP?
+
+Instance’ta kontrol:
+
+```bash
+echo $PUBLIC_IPADDR
+echo $VAST_TCP_PORT_7860   # boşsa port açılmamış demektir
+```
+
+Hızlı çözüm (port açmadan Gradio tunnel):
+
+```bash
+bash webui/launch.sh --share
+# terminalde https://….gradio.live linkini kullan
+```
 
 ## Batch production
 
