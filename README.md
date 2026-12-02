@@ -165,6 +165,7 @@ hf download HeartMuLa/HeartCodec-oss-20260123 --local-dir ./ckpt/HeartCodec-oss-
 See the [music reconstruction example](./examples/README.md#music-reconstruction) for usage.
 
 
+<<<<<<< HEAD
 ### 🖥️ Web UI (vast.ai / RTX 3090)
 
 Gradio UI binds `0.0.0.0:7860` (override with `PORT`). Models stay loaded in VRAM between songs (`--no-lazy_load`). Includes a **Batch** tab: many styles + many lyrics (`---` separators), Pair or Cross combine, ZIP download.
@@ -180,6 +181,8 @@ python webui/app.py --model_path=./ckpt --listen 0.0.0.0 --port 7860 --no-lazy_l
 
 On vast.ai: open TCP **7860**, then open `http://$PUBLIC_IPADDR:$VAST_TCP_PORT_7860` (printed at startup). Optional: `--share` for a Gradio tunnel.
 
+=======
+>>>>>>> parent of 5564955 (vvv)
 ### ▶️ Example Usage
 
 To generate music, run:
