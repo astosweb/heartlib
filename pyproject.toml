@@ -32,6 +32,11 @@ dependencies = [
     "modelscope==1.33.0",
     "soundfile"
 ]
+
+[project.optional-dependencies]
+webui = [
+    "gradio>=4.44.0",
+]
 urls = { "homepage" = "https://heartmula.github.io/" }
 classifiers = [
     "Programming Language :: Python :: 3",

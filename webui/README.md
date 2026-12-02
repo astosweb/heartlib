@@ -1,0 +1,72 @@
+# HeartMuLa Web UI
+
+Local Gradio UI for music generation. Aimed at **vast.ai** rentals with a single **RTX 3090 (24GB)**.
+
+## Setup
+
+```bash
+cd heartlib
+pip install -e ".[webui]"
+# download checkpoints into ./ckpt (see main README)
+```
+
+## Run on vast.ai
+
+1. Rent a GPU instance (RTX 3090 / 24GB+).
+2. Open **TCP port 7860** (or another port) in the instance ports UI.
+3. On the instance:
+
+```bash
+bash webui/launch.sh
+# or with an explicit port:
+PORT=7860 bash webui/launch.sh
+```
+
+4. Open `http://<public-ip>:<mapped-port>` in your browser.
+
+Listen on local `PORT` (default `7860`). vast.ai maps that to a public port (`$VAST_TCP_PORT_7860`); the script prints the public URL when those env vars exist.
+
+## Batch production
+
+Open the **Batch** tab. Separate styles and lyrics with a `---` line:
+
+```text
+piano,happy
+---
+rock,energetic,drums
+---
+lofi,chill,piano
+```
+
+- **Pair** — style₁+lyrics₁, style₂+lyrics₂, … (shorter list recycles)
+- **Cross** — every style × every lyrics (10×10 = 100 jobs)
+
+Outputs a ZIP (`mp3` + `manifest.csv` / `manifest.json`) plus individual files. Cap with `HEARTMULA_MAX_BATCH_JOBS` (default 200).
+
+## RTX 3090 defaults
+
+| Setting | Default | Why |
+| --- | --- | --- |
+| `--lazy_load` | on | Fit MuLa + Codec on 24GB |
+| MuLa dtype | `bf16` | Memory / speed |
+| Codec dtype | `fp32` | Audio quality |
+| Concurrency | 1 | One job per GPU |
+
+Disable lazy load only if you have spare VRAM (or split devices):
+
+```bash
+python webui/app.py --model_path ./ckpt --no-lazy_load --mula_device cuda:0 --codec_device cuda:1
+```
+
+## Args
+
+```text
+--model_path   Checkpoint root (default ./ckpt or HEARTMULA_MODEL_PATH)
+--version      3B (default)
+--listen       Bind address (default 0.0.0.0)
+--port         HTTP port
+--share        Gradio public share link
+--lazy_load / --no-lazy_load
+--mula_device / --codec_device
+--mula_dtype / --codec_dtype
+```
