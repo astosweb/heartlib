@@ -8,6 +8,7 @@ import csv
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -254,6 +255,18 @@ def _run_one(
         )
 
 
+def _downloadable_mp3(src: str, tags: str, lyrics: str, index: int | None = None) -> str:
+    """Copy generated audio to a stable, friendly filename for Gradio File download."""
+    first_line = lyrics.splitlines()[0] if lyrics.strip() else "song"
+    stem = f"{slugify(tags)}_{slugify(first_line)}"
+    if index is not None:
+        stem = f"{index:03d}_{stem}"
+    dest_dir = Path(tempfile.mkdtemp(prefix="heartmula-dl-"))
+    dest = dest_dir / f"heartmula_{stem}.mp3"
+    shutil.copy2(src, dest)
+    return str(dest)
+
+
 def generate(
     lyrics: str,
     tags: str,
@@ -289,9 +302,14 @@ def generate(
             temperature=temperature,
             cfg_scale=cfg_scale,
         )
+        download_path = _downloadable_mp3(out.name, tags, lyrics)
         progress(1.0, desc="Done")
         duration_s = int(max_audio_length_ms) // 1000
-        return out.name, f"Saved `{out.name}` · target length up to ~{duration_s}s"
+        status = (
+            f"**Done.** Target length up to ~{duration_s}s.  \n"
+            f"Use **Download MP3** below (or the audio player download button)."
+        )
+        return out.name, download_path, status
     except Exception as exc:
         raise gr.Error(f"Generation failed: {exc}") from exc
     finally:
@@ -408,10 +426,9 @@ def generate_batch(
         status_md = (
             f"**Batch done:** {ok}/{len(rows)} ok"
             + (f", {fail} failed" if fail else "")
-            + f" · folder `{out_dir}`"
+            + "  \nDownload the **ZIP** (all tracks + manifest) or individual MP3s below."
         )
         progress(1.0, desc="Done")
-        # Gradio File can take a path; Gallery-like list via Files
         return str(zip_path), audio_paths, status_md
     except Exception as exc:
         raise gr.Error(f"Batch failed: {exc}") from exc
@@ -517,13 +534,30 @@ def build_ui() -> gr.Blocks:
                     button = gr.Button("Generate", variant="primary")
                     gr.Examples(EXAMPLES, inputs=[tags, lyrics], label="Examples")
                 with gr.Column(scale=2):
-                    audio = gr.Audio(label="Output", type="filepath", interactive=False)
+                    try:
+                        audio = gr.Audio(
+                            label="Output",
+                            type="filepath",
+                            interactive=False,
+                            show_download_button=True,
+                        )
+                    except TypeError:
+                        audio = gr.Audio(
+                            label="Output",
+                            type="filepath",
+                            interactive=False,
+                        )
+                    download = gr.File(
+                        label="Download MP3",
+                        file_count="single",
+                        interactive=False,
+                    )
                     status = gr.Markdown("Ready.")
 
             button.click(
                 generate,
                 inputs=[lyrics, tags, max_len_s, topk_s, temp_s, cfg_s],
-                outputs=[audio, status],
+                outputs=[audio, download, status],
                 concurrency_limit=1,
             )
 
@@ -559,10 +593,15 @@ def build_ui() -> gr.Blocks:
                         batch_btn = gr.Button("Run batch", variant="primary")
                 with gr.Column():
                     batch_preview = gr.Markdown("Press **Count jobs** to preview.")
-                    batch_zip = gr.File(label="Download ZIP (mp3s + manifest)")
+                    batch_zip = gr.File(
+                        label="Download ZIP (all MP3s + manifest)",
+                        file_count="single",
+                        interactive=False,
+                    )
                     batch_files = gr.File(
-                        label="Individual outputs",
+                        label="Download individual MP3s",
                         file_count="multiple",
+                        interactive=False,
                     )
                     batch_status = gr.Markdown("")
 
